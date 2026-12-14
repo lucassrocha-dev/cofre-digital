@@ -1,6 +1,6 @@
 // Cadastro, login (senha + MFA), sessões, troca de senha e gestão de MFA.
 import { randomUUID } from 'node:crypto';
-import { HttpError, EMAIL, PASSWORD, TOTP, UUID, normEmail } from '../http.js';
+import { HttpError, EMAIL, PASSWORD, TOTP, UUID, normEmail, WEB_HEADER, serializeSessionCookie } from '../http.js';
 import { randomToken, sha256, sealWithKeyring, openWithKeyring } from '../crypto.js';
 import {
   passwordProblems, hashPassword, verifyPassword, needsRehash, dummyVerify,
@@ -16,6 +16,16 @@ export default async function authRoutes(app) {
   const auth = { onRequest: [app.authenticate] };
   const strict = { rateLimit: { max: config.limits.loginPerMin, timeWindow: '1 minute' } };
   const mfaAad = (userId) => `totp:${userId}`;
+  const cookie = app.sessionCookie;
+  const setSessionCookie = (reply, value, maxAgeSec) =>
+    reply.header('Set-Cookie', serializeSessionCookie(cookie.name, value, maxAgeSec, cookie.secure));
+  /** Login da interface web: pede cookie e precisa vir da mesma origem (anti login-CSRF). */
+  const wantsCookie = (req) => {
+    if (req.headers[WEB_HEADER] !== '1') return false;
+    const site = req.headers['sec-fetch-site'];
+    if (site !== undefined && site !== 'same-origin') throw new HttpError(403, 'csrf_rejected', 'Requisição recusada');
+    return true;
+  };
   const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 
   function createSession(req, userId, epoch) {
@@ -89,7 +99,8 @@ export default async function authRoutes(app) {
         email: EMAIL, password: PASSWORD, totp: TOTP, recoveryCode: { type: 'string', minLength: 1, maxLength: 32 },
       }),
     },
-  }, async (req) => {
+  }, async (req, reply) => {
+    const web = wantsCookie(req);
     const email = normEmail(req.body.email);
     const now = Date.now();
     const before = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
@@ -141,17 +152,20 @@ export default async function authRoutes(app) {
     db.prepare('DELETE FROM login_failures WHERE user_id = ? AND ip = ?').run(user.id, req.ip);
     const s = createSession(req, user.id, user.session_epoch);
     app.audit(req, { actor: user.id, action: 'auth.login', outcome: 'success' });
+    if (web) setSessionCookie(reply, s.token, Math.floor(config.session.absoluteMs / 1000));
     if (needsRehash(user.password_hash)) {
       // Condicional: não sobrescreve uma troca de senha concorrente.
       const fresh = await hashPassword(req.body.password);
       db.prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?').run(fresh, user.id, user.password_hash);
     }
-    return s;
+    // Na web o token fica só no cookie HttpOnly: nunca chega ao JavaScript da página.
+    return web ? { expiresAt: s.expiresAt } : s;
   });
 
   app.post('/auth/logout', auth, async (req, reply) => {
     db.prepare('UPDATE sessions SET revoked = 1 WHERE id = ?').run(req.session.id);
     app.audit(req, { actor: req.user.id, action: 'auth.logout', outcome: 'success' });
+    if (req.session.viaCookie) setSessionCookie(reply, '', 0);
     return reply.code(204).send();
   });
 

@@ -7,7 +7,8 @@ Escopo dos testes: aplicação local, banco em memória ou em arquivo temporári
 Legenda: 🟢 VERDE = aprovado com evidência · 🟡 AMARELO = pendência de baixo impacto ou risco aceito · 🔴 VERMELHO = falha · ⚪ CINZA = sem evidência.
 
 ## Evidências executáveis
-- `npm test`: **84 testes, 84 passam, 0 pulados**. São 7 arquivos e cerca de 1.140 linhas de teste para cerca de 1.490 linhas de código, scripts e SQL.
+- `npm test`: **94 testes, 94 passam, 0 pulados** (8 arquivos). Os 10 mais recentes cobrem a interface web: CSP das páginas, cookie HttpOnly/SameSite, CSRF, logout e invalidação de sessões web. Duas sabotagens deliberadas (sem checagem CSRF; cookie sem HttpOnly) foram detectadas.
+- Interface web verificada em navegador real: cadastro, login, envio por arrastar, download, exclusão e saída; `document.cookie` vazio na página; DELETE sem o header web → 403. **Sem revisão adversarial dedicada à interface ainda.**
 - **Teste de mutação**: cada controle abaixo foi removido de propósito, e a suíte acusou a remoção em todos os casos (13 de 13):
   - Filtro de dono (IDOR).
   - Anti-replay de TOTP.

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Cofre Digital</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>Cofre Digital</span>
+    </div>
+    <div class="session" id="session" hidden>
+      <span class="session-email" id="session-email"></span>
+      <button type="button" class="btn btn-ghost" id="logout">Sair</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Entrar / criar conta -->
+    <section class="auth" id="auth-view" hidden>
+      <div class="card auth-card">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" class="tab" id="tab-login" aria-selected="true">Entrar</button>
+          <button type="button" role="tab" class="tab" id="tab-register" aria-selected="false">Criar conta</button>
+        </div>
+
+        <form id="login-form" class="form" novalidate>
+          <label>E-mail
+            <input type="email" name="email" autocomplete="username" required maxlength="254">
+          </label>
+          <label>Senha
+            <input type="password" name="password" autocomplete="current-password" required maxlength="1024">
+          </label>
+          <label id="totp-field" hidden>Código do app autenticador
+            <input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6">
+          </label>
+          <button type="submit" class="btn btn-primary">Entrar</button>
+        </form>
+
+        <form id="register-form" class="form" novalidate hidden>
+          <label>E-mail
+            <input type="email" name="email" autocomplete="username" required maxlength="254">
+          </label>
+          <label>Senha
+            <input type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="128">
+            <span class="hint">Ao menos 12 caracteres. Uma frase de várias palavras é ótima.</span>
+          </label>
+          <button type="submit" class="btn btn-primary">Criar conta</button>
+        </form>
+
+        <p class="msg" id="auth-msg" role="status" aria-live="polite"></p>
+      </div>
+      <p class="footnote">Seus arquivos são guardados criptografados (AES-256-GCM).</p>
+    </section>
+
+    <!-- Arquivos -->
+    <section class="files" id="files-view" hidden>
+      <div class="card upload" id="drop">
+        <div>
+          <h2>Guardar um arquivo</h2>
+          <p class="hint">PDF, PNG, JPEG ou texto, até 5 MB. Você também pode arrastar o arquivo para cá.</p>
+        </div>
+        <label class="btn btn-primary file-btn">Escolher arquivo
+          <input type="file" id="file-input" accept=".pdf,.png,.jpg,.jpeg,.txt,application/pdf,image/png,image/jpeg,text/plain">
+        </label>
+      </div>
+      <p class="msg" id="files-msg" role="status" aria-live="polite"></p>
+
+      <div class="card list-card">
+        <div class="list-head">
+          <h2>Meus arquivos</h2>
+          <span class="count" id="count"></span>
+        </div>
+        <table class="table" id="table" hidden>
+          <thead>
+            <tr><th>Nome</th><th>Tipo</th><th>Tamanho</th><th>Guardado em</th><th class="actions-col"><span class="sr">Ações</span></th></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p class="empty" id="empty" hidden>Nenhum arquivo guardado ainda.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

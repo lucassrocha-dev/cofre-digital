@@ -16,7 +16,8 @@ import fileRoutes from './routes/files.js';
 import adminRoutes from './routes/admin.js';
 import healthRoutes from './routes/health.js';
 
-import { HttpError } from './http.js';
+import webRoutes from './routes/web.js';
+import { HttpError, WEB_HEADER, SAFE_METHODS, sessionCookieName, readCookie } from './http.js';
 
 const GENERIC = { 400: 'Requisição inválida', 401: 'Não autenticado', 403: 'Acesso negado', 404: 'Não encontrado',
   405: 'Método não permitido', 413: 'Conteúdo grande demais', 415: 'Tipo de conteúdo não suportado', 429: 'Muitas requisições' };
@@ -40,6 +41,9 @@ export async function buildApp({ config, db, logger = true, https = null }) {
 
   app.decorate('db', db);
   app.decorate('config', config);
+  // Cookie com Secure (e prefixo __Host-) sempre que houver TLS ou for produção (TLS no proxy).
+  const cookieSecure = config.env === 'production' || Boolean(https);
+  app.decorate('sessionCookie', { name: sessionCookieName(cookieSecure), secure: cookieSecure });
   const anchor = createAnchor(config.auditAnchorFile);
   app.decorate('auditAnchor', anchor);
   app.decorate('audit', (req, evt) => audit(db, config.auditKey, {
@@ -115,18 +119,32 @@ export async function buildApp({ config, db, logger = true, https = null }) {
   app.decorateRequest('user', null);
   app.decorateRequest('session', null);
   app.decorate('authenticate', async (req) => {
-    const h = req.headers.authorization ?? '';
-    const m = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(h);
-    if (!m) throw new HttpError(401, 'unauthenticated', 'Não autenticado');
+    const h = req.headers.authorization;
+    let token = null;
+    let viaCookie = false;
+    if (h !== undefined) {
+      token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(h)?.[1] ?? null;
+    } else {
+      const c = readCookie(req.headers.cookie, app.sessionCookie.name);
+      if (c && /^[A-Za-z0-9_-]{43}$/.test(c)) { token = c; viaCookie = true; }
+    }
+    if (!token) throw new HttpError(401, 'unauthenticated', 'Não autenticado');
+    // CSRF: com cookie, só requisições "seguras" dispensam a prova de mesma origem.
+    if (viaCookie && !SAFE_METHODS.has(req.method)) {
+      const site = req.headers['sec-fetch-site'];
+      if (req.headers[WEB_HEADER] !== '1' || (site !== undefined && site !== 'same-origin')) {
+        throw new HttpError(403, 'csrf_rejected', 'Requisição recusada');
+      }
+    }
     const now = Date.now();
     const s = db.prepare(`SELECT s.*, u.email, u.role, u.status, u.mfa_enabled, u.session_epoch FROM sessions s
-                          JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(sha256(m[1]));
+                          JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(sha256(token));
     if (!s || s.revoked || s.epoch !== s.session_epoch || s.expires_at <= now
         || s.last_seen + config.session.idleMs <= now || s.status !== 'active') {
       throw new HttpError(401, 'unauthenticated', 'Não autenticado');
     }
     if (now - s.last_seen > 60_000) db.prepare('UPDATE sessions SET last_seen = ? WHERE id = ?').run(now, s.id);
-    req.session = { id: s.id };
+    req.session = { id: s.id, viaCookie };
     req.user = { id: s.user_id, email: s.email, role: s.role, mfaEnabled: Boolean(s.mfa_enabled) };
   });
   app.decorate('requireAdmin', async (req) => {
@@ -157,6 +175,7 @@ export async function buildApp({ config, db, logger = true, https = null }) {
   });
 
   await app.register(healthRoutes);
+  await app.register(webRoutes);
   await app.register(authRoutes, { prefix: '/api/v1' });
   await app.register(fileRoutes, { prefix: '/api/v1' });
   await app.register(adminRoutes, { prefix: '/api/v1/admin' });

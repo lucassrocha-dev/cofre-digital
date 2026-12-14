@@ -13,3 +13,28 @@ export const TOTP = { type: 'string', pattern: '^[0-9]{6}$' };
 export const idParams = { type: 'object', required: ['id'], additionalProperties: false, properties: { id: UUID } };
 
 export const normEmail = (e) => e.trim().toLowerCase();
+
+// ---------- sessão web por cookie ----------
+// A interface web não guarda token em JavaScript: o login com o header WEB_HEADER grava um cookie
+// HttpOnly + SameSite=Strict. Requisições que alteram estado via cookie exigem esse header (que força
+// preflight CORS, recusado para origens fora da allowlist) e Sec-Fetch-Site same-origin quando presente.
+export const WEB_HEADER = 'x-cofre-web';
+export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+export function sessionCookieName(secure) {
+  return secure ? '__Host-cofre_sid' : 'cofre_sid';
+}
+
+export function serializeSessionCookie(name, value, maxAgeSec, secure) {
+  return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
+}
+
+/** Lê um cookie pelo nome sem dependências; retorna null se ausente. */
+export function readCookie(header, name) {
+  if (typeof header !== 'string') return null;
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}

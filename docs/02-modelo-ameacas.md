@@ -24,6 +24,8 @@ Atores: visitante anônimo, usuário autenticado malicioso, admin comprometido, 
 | T17 | Cadeia de suprimentos | npm | poucas dependências, versões exatas, lockfile, `npm audit`, SBOM | Média | Alto | S2 |
 | T18 | Perda de dados | falha de disco | backup cifrado + verificação + teste de restauração automatizado | Média | Crítico | S1 |
 | T19 | CSRF | — | N/A: autenticação por header Bearer, não por cookie | — | — | — |
+| T21 | T/E — CSRF contra a sessão web por cookie | site malicioso aberto no mesmo navegador | SameSite=Strict + header `X-Cofre-Web` (força preflight CORS, recusado) + `Sec-Fetch-Site`; login web com a mesma checagem | Média | Alto | S1 |
+| T22 | I/E — XSS na interface roubando a sessão | nome de arquivo malicioso, conteúdo injetado | cookie HttpOnly (token inacessível ao JS), CSP sem inline/terceiros, `textContent` em todo dado da API | Média | Alto | S1 |
 | T20 | SSRF / XXE / desserialização | — | N/A: a API não busca URLs, não processa XML nem desserializa objetos | — | — | — |
 
 ## Riscos residuais conhecidos

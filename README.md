@@ -13,7 +13,12 @@ npm ci
 npm test
 ```
 
-## Exemplo rápido (PowerShell)
+## Interface web
+Com o servidor rodando (`node --env-file=keys.env src/server.js`), abra **http://127.0.0.1:3000/** no navegador:
+criar conta, entrar (com código do autenticador, se ativado), guardar, baixar e excluir arquivos.
+A sessão da interface fica num cookie `HttpOnly` + `SameSite=Strict` que o JavaScript da página não consegue ler.
+
+## Exemplo rápido pela API (PowerShell)
 ```powershell
 $api = "http://127.0.0.1:3000/api/v1"
 Invoke-RestMethod "$api/auth/register" -Method Post -ContentType application/json -Body '{"email":"voce@exemplo.com","password":"uma frase longa e sua"}'
