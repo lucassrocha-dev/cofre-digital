@@ -7,8 +7,24 @@ Escopo dos testes: aplicação local, banco em memória ou em arquivo temporári
 Legenda: 🟢 VERDE = aprovado com evidência · 🟡 AMARELO = pendência de baixo impacto ou risco aceito · 🔴 VERMELHO = falha · ⚪ CINZA = sem evidência.
 
 ## Evidências executáveis
-- `npm test`: **94 testes, 94 passam, 0 pulados** (8 arquivos). Os 10 mais recentes cobrem a interface web: CSP das páginas, cookie HttpOnly/SameSite, CSRF, logout e invalidação de sessões web. Duas sabotagens deliberadas (sem checagem CSRF; cookie sem HttpOnly) foram detectadas.
-- Interface web verificada em navegador real: cadastro, login, envio por arrastar, download, exclusão e saída; `document.cookie` vazio na página; DELETE sem o header web → 403. **Sem revisão adversarial dedicada à interface ainda.**
+- `npm test`: **97 testes, 97 passam, 0 pulados** (8 arquivos). 13 cobrem a interface web: CSP das páginas, cookie HttpOnly/SameSite, CSRF, logout, invalidação de sessões web, cookie repetido, cookie atrás de proxy e nomes não latinos. Três sabotagens deliberadas (sem checagem CSRF; cookie sem HttpOnly; aceitar cookie repetido) foram detectadas.
+- Interface web verificada em navegador real: cadastro, login, envio por arrastar, download, exclusão e saída; `document.cookie` vazio na página; DELETE sem o header web → 403.
+
+### Revisão adversarial da interface (2 revisores independentes, commit 386c216)
+Nenhum achado S0–S2. Corrigidos:
+
+| Sev. | Achado | Correção | Evidência |
+|---|---|---|---|
+| S3 | Cookie sem `__Host-` fora de produção: subdomínio vizinho podia plantar `cofre_sid` e o servidor usava o primeiro (reproduzido: login caía na conta do atacante) | cookie repetido → 401; `Secure` + `__Host-` também quando há TRUST_PROXY | testes "cookie repetido…", "atrás de proxy…"; sabotagem M3 detectada |
+| S3 | Lista do usuário anterior podia reaparecer após troca de conta | lista limpa ao sair e em qualquer falha de listagem | navegador: 0 linhas após sair |
+| S3 | "Você saiu" mesmo se o logout falhasse | só com 204/401; senão mostra erro e mantém a tela | navegador com rede derrubada |
+| S4 | Nome com >~110 caracteres não latinos recusado com erro genérico | limite do header 1000 → 2400 (200 caracteres × 12 bytes codificados) | teste com 200 caracteres CJK e emoji |
+| S4 | Sem código de recuperação no login web | o campo aceita 6 dígitos (autenticador) ou código de recuperação | lógica simples; **não exercitada em navegador** (exige MFA ativo) |
+| S4 | Falhas silenciosas (`/me` 5xx, cookie não aceito após login, resposta não-JSON) | mensagens explícitas | revisão de código |
+| S4 | Duplo envio / duplo clique em Excluir | trava durante a ação | navegador: dois drops → 1 arquivo |
+| S5 | Foco após login; campo de código persistia ao trocar e-mail | foco no título; campo some ao editar o e-mail | navegador |
+
+Aceitos como estão (S5): estáticos com `no-store` (custo só de desempenho), limite de 5 MB fixo na página (o servidor continua sendo a autoridade), abas sem navegação por setas, logout por Bearer não apaga um cookie de outra sessão.
 - **Teste de mutação**: cada controle abaixo foi removido de propósito, e a suíte acusou a remoção em todos os casos (13 de 13):
   - Filtro de dono (IDOR).
   - Anti-replay de TOTP.

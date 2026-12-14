@@ -37,7 +37,8 @@
             <input type="password" name="password" autocomplete="current-password" required maxlength="1024">
           </label>
           <label id="totp-field" hidden>Código do app autenticador
-            <input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6">
+            <input type="text" name="totp" autocomplete="one-time-code" maxlength="32" spellcheck="false">
+            <span class="hint">Sem o celular? Use um dos seus códigos de recuperação (ex.: ABCDE-FGHIJ).</span>
           </label>
           <button type="submit" class="btn btn-primary">Entrar</button>
         </form>
@@ -62,7 +63,7 @@
     <section class="files" id="files-view" hidden>
       <div class="card upload" id="drop">
         <div>
-          <h2>Guardar um arquivo</h2>
+          <h2 id="files-title" tabindex="-1">Guardar um arquivo</h2>
           <p class="hint">PDF, PNG, JPEG ou texto, até 5 MB. Você também pode arrastar o arquivo para cá.</p>
         </div>
         <label class="btn btn-primary file-btn">Escolher arquivo

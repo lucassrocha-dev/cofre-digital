@@ -41,8 +41,8 @@ export async function buildApp({ config, db, logger = true, https = null }) {
 
   app.decorate('db', db);
   app.decorate('config', config);
-  // Cookie com Secure (e prefixo __Host-) sempre que houver TLS ou for produção (TLS no proxy).
-  const cookieSecure = config.env === 'production' || Boolean(https);
+  // Cookie com Secure (e prefixo __Host-) sempre que houver TLS, proxy reverso (que termina o TLS) ou produção.
+  const cookieSecure = config.env === 'production' || Boolean(https) || Boolean(config.trustProxy);
   app.decorate('sessionCookie', { name: sessionCookieName(cookieSecure), secure: cookieSecure });
   const anchor = createAnchor(config.auditAnchorFile);
   app.decorate('auditAnchor', anchor);

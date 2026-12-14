@@ -134,3 +134,33 @@ test('cookie com TLS/produção usa Secure e prefixo __Host-', () => {
   assert.equal(readCookie('xcofre_sid=abc', 'cofre_sid'), null);
   assert.equal(readCookie(undefined, 'cofre_sid'), null);
 });
+
+test('cookie de sessão repetido (cookie tossing) é recusado em vez de escolher um', async () => {
+  const { app } = await makeApp();
+  const a = await webLogin(app, 'vitima@ex.com');
+  const b = await webLogin(app, 'atacante@ex.com');
+  const r = await app.inject({ url: '/api/v1/me', headers: { cookie: `${b.cookie}; ${a.cookie}` } });
+  assert.equal(r.statusCode, 401);
+  assert.equal(readCookie('cofre_sid=a; x=1; cofre_sid=b', 'cofre_sid'), null);
+});
+
+test('atrás de proxy reverso (TRUST_PROXY) o cookie já sai com __Host- e Secure', async () => {
+  const { app } = await makeApp({ env: { TRUST_PROXY: '127.0.0.1' } });
+  await register(app, 'px@ex.com');
+  const r = await app.inject({ method: 'POST', url: '/api/v1/auth/login', headers: WEB, payload: { email: 'px@ex.com', password: PW } });
+  assert.match(String(r.headers['set-cookie']), /^__Host-cofre_sid=[A-Za-z0-9_-]{43}; .*; Secure$/);
+});
+
+test('nome de arquivo com 200 caracteres não latinos é aceito', async () => {
+  const { app } = await makeApp();
+  const { cookie } = await webLogin(app, 'cjk@ex.com');
+  for (const ch of ['文', '😀']) {
+    const name = ch.repeat(196) + '.txt';
+    const r = await app.inject({
+      method: 'POST', url: '/api/v1/files', payload: Buffer.from('ola'),
+      headers: { cookie, ...WEB, 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(name) },
+    });
+    assert.equal(r.statusCode, 201, r.body);
+    assert.equal(r.json().name, name);
+  }
+});

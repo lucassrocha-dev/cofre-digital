@@ -29,12 +29,19 @@ export function serializeSessionCookie(name, value, maxAgeSec, secure) {
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
 }
 
-/** Lê um cookie pelo nome sem dependências; retorna null se ausente. */
+/**
+ * Lê um cookie pelo nome sem dependências. Retorna null se ausente OU repetido: um cookie com o mesmo
+ * nome plantado por subdomínio vizinho ("cookie tossing") não pode escolher a sessão usada.
+ */
 export function readCookie(header, name) {
   if (typeof header !== 'string') return null;
+  let found = null;
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+    if (i > 0 && part.slice(0, i).trim() === name) {
+      if (found !== null) return null;
+      found = part.slice(i + 1).trim();
+    }
   }
-  return null;
+  return found;
 }

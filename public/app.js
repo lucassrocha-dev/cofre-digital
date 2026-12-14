@@ -38,7 +38,17 @@ function say(el, text, kind = 'error', details = null) {
 const busy = (form, on) => form.querySelectorAll('button, input').forEach((e) => { e.disabled = on; });
 
 // ---------- telas ----------
+function clearFiles() {
+  $('rows').replaceChildren();
+  $('table').hidden = true;
+  $('empty').hidden = true;
+  $('count').textContent = '';
+  say($('files-msg'), '');
+}
+
 function showAuth(message) {
+  clearFiles(); // nada do usuário anterior fica no DOM
+  $('totp-field').hidden = true;
   $('files-view').hidden = true;
   $('session').hidden = true;
   $('auth-view').hidden = false;
@@ -53,6 +63,7 @@ async function showFiles(me) {
   $('session').hidden = false;
   $('files-view').hidden = false;
   say($('files-msg'), '');
+  $('files-title').focus();
   await loadFiles();
 }
 
@@ -72,8 +83,11 @@ async function onLogin(ev) {
   ev.preventDefault();
   const f = ev.target;
   const payload = { email: f.elements.email.value.trim(), password: f.elements.password.value };
-  const totp = f.elements.totp.value.trim();
-  if (!$('totp-field').hidden && totp) payload.totp = totp;
+  const code = f.elements.totp.value.trim();
+  // 6 dígitos = autenticador; qualquer outra coisa = código de recuperação.
+  if (!$('totp-field').hidden && code) {
+    if (/^[0-9]{6}$/.test(code)) payload.totp = code; else payload.recoveryCode = code;
+  }
   if (!payload.email || !payload.password) return say($('auth-msg'), 'Informe e-mail e senha.');
 
   busy(f, true);
@@ -83,12 +97,12 @@ async function onLogin(ev) {
   if (r.status === 200) {
     f.reset();
     $('totp-field').hidden = true;
-    return boot();
+    return boot(true);
   }
   if (r.data?.error === 'mfa_required') {
     $('totp-field').hidden = false;
     f.elements.totp.focus();
-    return say($('auth-msg'), 'Digite o código de 6 dígitos do seu app autenticador.', 'ok');
+    return say($('auth-msg'), 'Digite o código de 6 dígitos do seu app autenticador (ou um código de recuperação).', 'ok');
   }
   f.elements.password.value = '';
   f.elements.totp.value = '';
@@ -117,7 +131,14 @@ async function onRegister(ev) {
 }
 
 async function onLogout() {
-  await api('POST', '/auth/logout');
+  const btn = $('logout');
+  btn.disabled = true;
+  const r = await api('POST', '/auth/logout');
+  btn.disabled = false;
+  // Só diz "saiu" se o servidor encerrou a sessão (204) ou ela já não existia (401).
+  if (r.status !== 204 && r.status !== 401) {
+    return say($('files-msg'), r.data?.message || 'Não foi possível sair. Tente de novo.');
+  }
   showAuth();
   say($('auth-msg'), 'Você saiu.', 'ok');
 }
@@ -139,14 +160,22 @@ function button(text, cls, onClick, label) {
   b.className = `btn btn-small ${cls}`;
   b.textContent = text;
   b.setAttribute('aria-label', label);
-  b.addEventListener('click', onClick);
+  // Trava o botão durante a ação: sem DELETE/download duplicado por clique duplo.
+  b.addEventListener('click', async () => {
+    if (b.disabled) return;
+    b.disabled = true;
+    try { await onClick(); } finally { b.disabled = false; }
+  });
   return b;
 }
 
 async function loadFiles() {
   const r = await api('GET', '/files');
   if (r.status === 401) return sessionLost();
-  if (r.status !== 200) return say($('files-msg'), r.data?.message || 'Não foi possível listar os arquivos.');
+  if (r.status !== 200 || !Array.isArray(r.data)) {
+    clearFiles();
+    return say($('files-msg'), r.data?.message || 'Não foi possível listar os arquivos.');
+  }
 
   const rows = $('rows');
   rows.replaceChildren();
@@ -174,19 +203,23 @@ async function loadFiles() {
   $('count').textContent = n === 1 ? '1 arquivo' : `${n} arquivos`;
 }
 
+let uploading = false;
+
 async function upload(file) {
   const msg = $('files-msg');
-  if (!file) return;
+  if (!file || uploading) return;
   if (file.size === 0) return say(msg, 'O arquivo está vazio.');
   if (file.size > MAX_UPLOAD) return say(msg, 'O arquivo passa de 5 MB.');
 
   const input = $('file-input');
+  uploading = true;
   input.disabled = true;
   say(msg, `Criptografando e guardando "${file.name}"…`, 'ok');
   const r = await api('POST', '/files', {
     body: file,
     headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) },
   });
+  uploading = false;
   input.disabled = false;
   input.value = '';
   if (r.status === 401) return sessionLost();
@@ -235,16 +268,22 @@ function setupDrop() {
 }
 
 // ---------- início ----------
-async function boot() {
+async function boot(afterLogin = false) {
   const r = await api('GET', '/me');
   if (r.status === 200) return showFiles(r.data);
-  showAuth();
+  if (r.status === 401 && afterLogin) {
+    // Login aceito, mas o navegador não devolveu o cookie (ex.: cookie Secure acessado por http://).
+    return showAuth('O navegador não guardou a sessão. Acesse o Cofre pelo endereço HTTPS configurado.');
+  }
+  showAuth(r.status === 401 ? '' : (r.data?.message || 'Não foi possível falar com o servidor.'));
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   $('tab-login').addEventListener('click', () => selectTab('login'));
   $('tab-register').addEventListener('click', () => selectTab('register'));
   $('login-form').addEventListener('submit', onLogin);
+  // Trocar o e-mail esconde o campo de código pedido para a conta anterior.
+  $('login-form').elements.email.addEventListener('input', () => { $('totp-field').hidden = true; $('login-form').elements.totp.value = ''; });
   $('register-form').addEventListener('submit', onRegister);
   $('logout').addEventListener('click', onLogout);
   $('file-input').addEventListener('change', (e) => upload(e.target.files[0]));

@@ -64,7 +64,7 @@ export default async function fileRoutes(app) {
 
   app.post('/files', {
     ...auth, bodyLimit: config.limits.uploadBytes,
-    schema: { headers: { type: 'object', required: ['x-file-name'], properties: { 'x-file-name': { type: 'string', minLength: 1, maxLength: 1000 } } } },
+    schema: { headers: { type: 'object', required: ['x-file-name'], properties: { 'x-file-name': { type: 'string', minLength: 1, maxLength: 2400 } } } },
   }, async (req, reply) => {
     if (!req.headers['content-type']?.startsWith('application/octet-stream')) {
       throw new HttpError(415, 'unsupported_media_type', 'Envie o arquivo como application/octet-stream');
