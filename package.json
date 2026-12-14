@@ -1,0 +1,29 @@
+{
+  "name": "cofre-digital",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cofre digital de documentos com criptografia em repouso, MFA e compartilhamento controlado",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node scripts/migrate.mjs",
+    "test": "node --test --test-concurrency=1 test/",
+    "backup": "node scripts/backup.mjs",
+    "restore": "node scripts/restore.mjs",
+    "rotate-keys": "node scripts/rotate-keys.mjs",
+    "gen-key": "node scripts/gen-key.mjs",
+    "promote-admin": "node scripts/promote-admin.mjs",
+    "audit:deps": "npm audit --omit=dev",
+    "sbom": "npm sbom --sbom-format cyclonedx --omit=dev"
+  },
+  "dependencies": {
+    "@fastify/cors": "11.4.3",
+    "@fastify/rate-limit": "11.3.0",
+    "@node-rs/argon2": "2.2.2",
+    "fastify": "5.12.9",
+    "otpauth": "9.6.0"
+  }
+}
