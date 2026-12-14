@@ -7,6 +7,11 @@ npm run gen-key             # rode 3x: COFRE_KEYS, AUDIT_HMAC_KEY e BACKUP_KEY (
 npm run migrate -- up
 npm start
 ```
+No Windows, restrinja as pastas de dados à conta do serviço (o `mode 0o600` do Node não tem efeito em NTFS). Exemplo, com a conta trocada pela do serviço:
+```powershell
+icacls data /inheritance:r /grant:r "$env:USERNAME:(OI)(CI)F"
+icacls backups /inheritance:r /grant:r "$env:USERNAME:(OI)(CI)F"
+```
 Os segredos vêm **somente** do ambiente (ou de um gerenciador de secrets que injete variáveis). `.env`, `*.key` e `*.pem` estão no `.gitignore`. Guarde `BACKUP_KEY` **fora** do servidor: quem perde essa chave perde os backups.
 
 ## 2. HTTPS / TLS
@@ -16,7 +21,7 @@ cofre.exemplo.com.br {
     reverse_proxy 127.0.0.1:3000
 }
 ```
-Caddy redireciona HTTP→HTTPS, usa TLS 1.2/1.3 e renova o certificado sozinho. Defina `TRUST_PROXY=true` **apenas** neste cenário. Caso contrário, `X-Forwarded-For` poderia ser forjado para driblar o rate limit (há teste cobrindo o modo desligado).
+Caddy redireciona HTTP→HTTPS, usa TLS 1.2/1.3 e renova o certificado sozinho. Defina `TRUST_PROXY` com o **IP/CIDR do proxy** (ex.: `TRUST_PROXY=127.0.0.1`). `true` e números de saltos são recusados, porque permitiriam forjar `X-Forwarded-For` e driblar o rate limit. Há teste cobrindo isso.
 
 Opção B: TLS nativo: `TLS_CERT_FILE` e `TLS_KEY_FILE`. O servidor usa `minVersion: TLSv1.2`. A renovação do certificado fica por conta do operador (ex.: certbot + reinício).
 
@@ -56,7 +61,7 @@ Alertas sugeridos para o Prometheus/Alertmanager:
 ```powershell
 $env:BACKUP_KEY="..."; npm run backup
 ```
-O script cria `backups/cofre-<data>.db.enc` (AES-256-GCM) e um manifesto com SHA-256. **Logo em seguida ele testa a restauração**: decifra, confere o checksum, roda `integrity_check` e `foreign_key_check`. Retenção padrão: 14 cópias (`BACKUP_RETENTION`).
+O script cria `backups/cofre-<data>.db.enc` (AES-256-GCM) e um manifesto com SHA-256. **Logo em seguida ele testa a restauração**: decifra, confere o checksum, roda `integrity_check` e `foreign_key_check`. Retenção padrão: 14 cópias (`BACKUP_RETENTION`, inteiro ≥ 1; valores inválidos abortam sem apagar nada).
 
 Agendamento sugerido: Agendador de Tarefas do Windows ou cron, a cada 1 h. Copie os arquivos `.db.enc` para um armazenamento **fora** da máquina, com versionamento ou imutabilidade (proteção contra ransomware). Os arquivos já estão cifrados, então o destino não precisa ser confiável para confidencialidade.
 
@@ -73,7 +78,7 @@ Procedimento (banco corrompido ou perdido):
    ```powershell
    $env:BACKUP_KEY="..."; $env:CONFIRM_RESTORE="yes"; npm run restore -- backups\cofre-<data>.db.enc
    ```
-   O banco anterior é preservado como `.pre-restore-<data>`.
+   O banco anterior é preservado como `.pre-restore-<data>`. A restauração **invalida todas as sessões**, impede a reutilização de códigos TOTP e reposiciona a âncora de auditoria. Arquivos apagados depois do backup **voltam**: registre-os no incidente.
 4. `npm start` e confira `GET /readyz`.
 5. Verifique a cadeia de auditoria em `GET /api/v1/admin/audit/verify`.
 6. Registre o incidente: horário, causa e dados perdidos entre o backup e a falha.

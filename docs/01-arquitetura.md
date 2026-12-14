@@ -59,7 +59,7 @@ trilha de auditoria à prova de adulteração e scripts de backup/restauração 
 | POST | /api/v1/auth/login | — | — |
 | POST | /api/v1/auth/logout | sessão | user |
 | GET | /api/v1/me | sessão | user |
-| POST | /api/v1/auth/password | sessão + senha atual | user |
+| POST | /api/v1/auth/password | sessão + senha atual (+ TOTP se MFA ativo) | user |
 | POST | /api/v1/auth/mfa/setup | sessão + senha | user |
 | POST | /api/v1/auth/mfa/enable | sessão + TOTP | user |
 | POST | /api/v1/auth/mfa/disable | sessão + senha + TOTP | user |
@@ -74,12 +74,14 @@ trilha de auditoria à prova de adulteração e scripts de backup/restauração 
 | DELETE | /api/v1/files/:id/shares/:userId | sessão | dono |
 | GET | /api/v1/admin/users | sessão | admin **com MFA** |
 | POST | /api/v1/admin/users/:id/status | sessão | admin **com MFA** |
+| POST | /api/v1/admin/users/:id/unlock | sessão | admin **com MFA** |
+| POST | /api/v1/admin/users/:id/mfa-reset | sessão | admin **com MFA** |
 | GET | /api/v1/admin/audit | sessão | admin **com MFA** |
 | GET | /api/v1/admin/audit/verify | sessão | admin **com MFA** |
 | GET | /healthz, /readyz | — | — |
 | GET | /metrics | `METRICS_TOKEN` | operador |
 
 ## Fora do escopo desta versão (declarado, não esquecido)
-- Recuperação de senha por e-mail: não há infraestrutura de e-mail. Recuperação via códigos MFA + reset por admin.
+- Recuperação de senha por e-mail: não há infraestrutura de e-mail. Recuperação de acesso: códigos de recuperação do MFA; perda total do segundo fator → `POST /admin/users/:id/mfa-reset` após verificação de identidade fora do sistema.
 - Interface web: só API. Os headers (CSP etc.) estão configurados para quando houver.
 - PostgreSQL / múltiplas instâncias: o rate limit e o SQLite são locais ao processo.
