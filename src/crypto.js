@@ -18,6 +18,7 @@ export function parseKeyring(spec, activeId) {
     const key = Buffer.from(part.slice(idx + 1).trim(), 'base64');
     if (!/^[a-zA-Z0-9_-]{1,32}$/.test(id)) throw new Error('ID de chave inválido em COFRE_KEYS');
     if (key.length !== 32) throw new Error(`Chave ${id} deve ter exatamente 32 bytes`);
+    if (keys.has(id)) throw new Error(`ID de chave duplicado em COFRE_KEYS: ${id}`);
     keys.set(id, key);
   }
   const active = activeId || [...keys.keys()].at(-1);

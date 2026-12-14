@@ -40,14 +40,57 @@ test('login: usuário inexistente e senha errada são indistinguíveis', async (
   assert.equal(a.json().message, b.json().message); assert.equal(a.json().error, b.json().error);
 });
 
-test('login: bloqueio após 5 falhas; durante o bloqueio até a senha certa falha com a mesma mensagem', async () => {
+test('login: 5 falhas bloqueiam o par (conta, IP); a vítima em outro IP continua entrando (anti-DoS)', async () => {
   const { app, db } = await makeApp();
   await register(app, 'e@ex.com');
   for (let i = 0; i < 5; i++) assert.equal((await login(app, 'e@ex.com', 'errada errada errada')).statusCode, 401);
   const locked = await login(app, 'e@ex.com', PW);
   assert.equal(locked.statusCode, 401); assert.equal(locked.json().error, 'invalid_credentials');
-  db.prepare("UPDATE users SET locked_until = 0 WHERE email = 'e@ex.com'").run(); // simula passagem do tempo
+  const victim = await app.inject({ method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.0.0.7', payload: { email: 'e@ex.com', password: PW } });
+  assert.equal(victim.statusCode, 200, 'outro IP não é afetado');
+  db.prepare('UPDATE login_failures SET locked_until = 0').run(); // simula passagem do tempo
   assert.equal((await login(app, 'e@ex.com', PW)).statusCode, 200);
+});
+
+test('login: bloqueio da CONTA sob ataque distribuído (muitos IPs)', async () => {
+  const { app } = await makeApp({ env: { ACCOUNT_LOCKOUT_THRESHOLD: '6' } });
+  await register(app, 'dist@ex.com');
+  for (let i = 0; i < 6; i++) {
+    await app.inject({ method: 'POST', url: '/api/v1/auth/login', remoteAddress: `10.1.0.${i}`, payload: { email: 'dist@ex.com', password: 'errada errada errada' } });
+  }
+  const r = await app.inject({ method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.2.0.1', payload: { email: 'dist@ex.com', password: PW } });
+  assert.equal(r.statusCode, 401);
+});
+
+test('login: tentativas PARALELAS não escapam do bloqueio (contador atômico)', async () => {
+  const { app, db } = await makeApp();
+  await register(app, 'par@ex.com');
+  const rs = await Promise.all(Array.from({ length: 30 }, () => login(app, 'par@ex.com', 'errada errada errada')));
+  assert.ok(rs.every((r) => r.statusCode === 401));
+  assert.ok(db.prepare('SELECT locked_until FROM login_failures').get().locked_until > Date.now(), 'par bloqueado');
+  assert.equal((await login(app, 'par@ex.com', PW)).statusCode, 401, 'senha certa depois da rajada ainda bloqueada');
+});
+
+test('login: senha correta misturada numa rajada paralela não passa se o bloqueio disparou durante o Argon2', async () => {
+  const { app } = await makeApp();
+  await register(app, 'mix@ex.com');
+  const reqs = Array.from({ length: 12 }, (_, i) => login(app, 'mix@ex.com', i === 11 ? PW : 'errada errada errada'));
+  const rs = await Promise.all(reqs);
+  assert.equal(rs[11].statusCode, 401);
+});
+
+test('anti-enumeração por TEMPO: usuário inexistente, conta bloqueada e senha errada levam tempo semelhante', async () => {
+  const { app } = await makeApp();
+  await register(app, 'tempo@ex.com');
+  const median = async (fn) => { const ts = []; for (let i = 0; i < 7; i++) { const t = performance.now(); await fn(); ts.push(performance.now() - t); } return ts.sort((a, b) => a - b)[3]; };
+  await login(app, 'aquecimento@ex.com', 'x'); // primeiro dummyVerify calcula o hash fictício
+  const unknown = await median(() => login(app, 'naoexiste@ex.com', 'senha errada qualquer'));
+  const known = await median(() => app.inject({ method: 'POST', url: '/api/v1/auth/login', remoteAddress: `10.3.${Math.random() * 200 | 0}.1`, payload: { email: 'tempo@ex.com', password: 'senha errada qualquer' } }));
+  const ratio = unknown / known;
+  assert.ok(ratio > 0.5 && ratio < 2, `inexistente ${unknown.toFixed(1)}ms vs existente ${known.toFixed(1)}ms`);
+  const regNew = await median(() => register(app, `novo${Math.random()}@ex.com`));
+  const regDup = await median(() => register(app, 'tempo@ex.com'));
+  assert.ok(regNew / regDup > 0.5 && regNew / regDup < 2, `cadastro novo ${regNew.toFixed(1)}ms vs duplicado ${regDup.toFixed(1)}ms`);
 });
 
 test('sessão: token opaco, só hash no banco; logout revoga; token malformado → 401', async () => {
@@ -126,7 +169,12 @@ test('MFA: código de recuperação funciona uma única vez', async () => {
   const { app, db } = await makeApp();
   const t = await userToken(app, 'l@ex.com');
   const { recoveryCodes } = await enableMfa(app, t);
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM recovery_codes WHERE code_hash = ?').get(recoveryCodes[0]).n, 0, 'códigos só como hash');
+  const stored = db.prepare('SELECT code_hash FROM recovery_codes').all().map((r) => r.code_hash);
+  assert.equal(stored.length, 10);
+  for (const c of recoveryCodes) {
+    const norm = c.replace(/-/g, '');
+    assert.ok(stored.every((h) => /^[0-9a-f]{64}$/.test(h) && !h.includes(norm) && !h.includes(c)), 'códigos só como hash');
+  }
   assert.equal((await login(app, 'l@ex.com', PW, { recoveryCode: recoveryCodes[0].toLowerCase() })).statusCode, 200);
   assert.equal((await login(app, 'l@ex.com', PW, { recoveryCode: recoveryCodes[0] })).statusCode, 401);
 });
@@ -138,6 +186,8 @@ test('MFA: desativar exige senha + TOTP; ativar MFA revoga outras sessões', asy
   assert.equal((await app.inject({ url: '/api/v1/me', headers: bearer(other) })).statusCode, 401);
   const noTotp = await app.inject({ method: 'POST', url: '/api/v1/auth/mfa/disable', headers: bearer(t), payload: { password: PW, totp: '123456' } });
   assert.equal(noTotp.statusCode, 403);
+  const badPw = await app.inject({ method: 'POST', url: '/api/v1/auth/mfa/disable', headers: bearer(t), payload: { password: 'errada errada errada', totp: nextTotp(secret) } });
+  assert.equal(badPw.statusCode, 403, 'TOTP certo não substitui a senha');
   const ok = await app.inject({ method: 'POST', url: '/api/v1/auth/mfa/disable', headers: bearer(t), payload: { password: PW, totp: nextTotp(secret) } });
   assert.equal(ok.statusCode, 204);
   assert.equal((await login(app, 'm@ex.com')).statusCode, 200);

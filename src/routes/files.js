@@ -5,17 +5,28 @@ import { envelopeEncrypt, envelopeDecrypt, sha256 } from '../crypto.js';
 
 const NOT_FOUND = () => new HttpError(404, 'not_found', 'Não encontrado');
 
-/** Tipo real pelo conteúdo (bytes mágicos). Allowlist: HTML, SVG, executáveis etc. são recusados. */
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IEND = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+// Marcação ativa em QUALQUER posição do texto (não só no início) e UTF-7 ("+ADw-" = "<").
+const ACTIVE_MARKUP = /<\s*(?:!doctype|script|html|svg|iframe|frame|object|embed|meta|img|body|link|style|form|input|base|math|video|audio|\?xml)\b|<\s*a\s|\+ADw-/i;
+
+/**
+ * Tipo real pelo conteúdo. Allowlist com checagem de início E fim da estrutura
+ * (PDF termina em %%EOF, PNG em IEND, JPEG em FFD9). Polyglots continuam possíveis:
+ * por isso o download é SEMPRE attachment + nosniff + CSP sandbox (defesa em profundidade).
+ */
 export function detectMime(buf) {
-  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
-  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') {
+    return buf.subarray(-1024).toString('latin1').includes('%%EOF') ? 'application/pdf' : null;
+  }
+  if (buf.subarray(0, 8).equals(PNG_SIG)) return buf.subarray(-12).equals(PNG_IEND) ? 'image/png' : null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return buf.length >= 4 && buf[buf.length - 2] === 0xff && buf[buf.length - 1] === 0xd9 ? 'image/jpeg' : null;
+  }
   if (!buf.includes(0)) {
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
-      // Texto que parece marcação ativa é recusado mesmo sendo UTF-8 válido.
-      if (/<\s*(script|html|svg|iframe|object|embed|meta)\b/i.test(text.slice(0, 4096))) return null;
-      return 'text/plain';
+      return ACTIVE_MARKUP.test(text) ? null : 'text/plain';
     } catch { return null; }
   }
   return null;
@@ -67,8 +78,10 @@ export default async function fileRoutes(app) {
       app.audit(req, { actor: req.user.id, action: 'file.upload', outcome: 'rejected_type' });
       throw new HttpError(415, 'unsupported_type', 'Tipo de arquivo não permitido (aceitos: PDF, PNG, JPEG, texto)');
     }
-    const { n } = db.prepare('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get(req.user.id);
-    if (n >= config.limits.maxFilesPerUser) throw new HttpError(403, 'quota_exceeded', 'Limite de arquivos atingido');
+    const { n, bytes } = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files WHERE owner_id = ?').get(req.user.id);
+    if (n >= config.limits.maxFilesPerUser || bytes + body.length > config.limits.maxBytesPerUser) {
+      throw new HttpError(403, 'quota_exceeded', 'Cota de armazenamento atingida');
+    }
 
     const id = randomUUID();
     const enc = envelopeEncrypt(config.keyring, body, id);
@@ -114,7 +127,7 @@ export default async function fileRoutes(app) {
     const ascii = f.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\;]/g, '_');
     reply
       .header('Content-Type', f.mime === 'text/plain' ? 'text/plain; charset=utf-8' : f.mime)
-      .header('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.name)}`)
+      .header('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`)
       .header('Content-Security-Policy', "sandbox; default-src 'none'");
     return reply.send(plain);
   });

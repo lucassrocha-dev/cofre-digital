@@ -17,12 +17,16 @@ const tables = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='ta
 
 test('migrations: banco vazio → up → down → up de novo (reaplicação)', () => {
   const db = openDb(':memory:');
-  assert.deepEqual(migrateUp(db), ['001_init']);
+  const ALL = ['001_init', '002_session_epoch_login_failures'];
+  assert.deepEqual(migrateUp(db), ALL);
   assert.deepEqual(migrateUp(db), [], 'idempotente');
-  assert.ok(tables(db).includes('files'));
+  assert.ok(tables(db).includes('login_failures'));
+  assert.deepEqual(migrateDown(db, 1), ['002_session_epoch_login_failures']);
+  assert.equal(tables(db).includes('login_failures'), false);
+  assert.equal(db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'session_epoch'), false);
   assert.deepEqual(migrateDown(db, 1), ['001_init']);
   assert.deepEqual(tables(db), ['schema_migrations']);
-  assert.deepEqual(migrateUp(db), ['001_init']);
+  assert.deepEqual(migrateUp(db), ALL);
   assert.equal(migrationStatus(db).every((m) => m.applied && !m.drift), true);
 });
 
@@ -39,12 +43,12 @@ test('migrations: alteração de migration já aplicada é detectada (drift)', (
 test('migrations: falha no meio é revertida por inteiro (transação) e migration irreversível bloqueia down', () => {
   const dir = tmpDir();
   for (const f of fs.readdirSync(MIGRATIONS_DIR)) fs.copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(dir, f));
-  fs.writeFileSync(path.join(dir, '002_quebrada.up.sql'), 'CREATE TABLE nova (id INTEGER); INSERT INTO tabela_inexistente VALUES (1);');
+  fs.writeFileSync(path.join(dir, '009_quebrada.up.sql'), 'CREATE TABLE nova (id INTEGER); INSERT INTO tabela_inexistente VALUES (1);');
   const db = openDb(':memory:');
   assert.throws(() => migrateUp(db, dir));
   assert.equal(tables(db).includes('nova'), false, 'nada da migration parcial ficou');
-  assert.equal(migrationStatus(db, dir).find((m) => m.version === '002').applied, false);
-  fs.writeFileSync(path.join(dir, '002_quebrada.up.sql'), 'CREATE TABLE nova (id INTEGER);');
+  assert.equal(migrationStatus(db, dir).find((m) => m.version === '009').applied, false);
+  fs.writeFileSync(path.join(dir, '009_quebrada.up.sql'), 'CREATE TABLE nova (id INTEGER);');
   migrateUp(db, dir);
   assert.throws(() => migrateDown(db, 1, dir), /não é reversível/);
 });
@@ -68,7 +72,7 @@ test('backup: cifrado, restauração comprovada com dados idênticos e arquivos 
   const fid = (await upload(app, t, 'conteúdo que precisa sobreviver')).json().id;
   const { file, manifest } = createBackup(db, path.join(dir, 'backups'), bk);
   assert.equal(fs.readFileSync(file).includes(Buffer.from('bk@ex.com')), false, 'backup não é texto claro');
-  assert.equal(manifest.schemaVersion, '001');
+  assert.equal(manifest.schemaVersion, '002');
 
   // desastre: banco apagado
   await app.close(); db.close();
@@ -90,9 +94,18 @@ test('backup: adulterado, chave errada ou manifesto trocado são recusados; rest
   const { file } = createBackup(db, path.join(dir, 'b'), bk);
   db.close();
   assert.throws(() => verifyBackup(file, crypto.randomBytes(32), path.join(dir, 'x.db')));
-  const blob = fs.readFileSync(file); blob[blob.length - 1] ^= 1; fs.writeFileSync(path.join(dir, 'b', 'evil.db.enc'), blob);
-  fs.copyFileSync(`${file}.json`, path.join(dir, 'b', 'evil.db.enc.json'));
-  assert.throws(() => verifyBackup(path.join(dir, 'b', 'evil.db.enc'), bk, path.join(dir, 'y.db')), /Checksum/);
+  // (a) bytes adulterados no próprio arquivo, manifesto original
+  const evil = path.join(dir, 'b', 'evil.db.enc');
+  const blob = fs.readFileSync(file); blob[blob.length - 1] ^= 1; fs.writeFileSync(evil, blob);
+  const m = JSON.parse(fs.readFileSync(`${file}.json`, 'utf8')); m.file = 'evil.db.enc';
+  fs.writeFileSync(`${evil}.json`, JSON.stringify(m));
+  assert.throws(() => verifyBackup(evil, bk, path.join(dir, 'y.db')), /Checksum/);
+  // (b) manifesto de OUTRO backup colocado ao lado
+  fs.copyFileSync(`${file}.json`, `${evil}.json`);
+  assert.throws(() => verifyBackup(evil, bk, path.join(dir, 'z.db')), /Manifesto não pertence/);
+  // (c) manifesto adulterado para "bater" com bytes adulterados: o GCM ainda recusa
+  m.encSha256 = (await import('../src/crypto.js')).sha256(blob); fs.writeFileSync(`${evil}.json`, JSON.stringify(m));
+  assert.throws(() => verifyBackup(evil, bk, path.join(dir, 'w.db')), /auth|Unsupported state/i);
   const target = path.join(dir, 'a.db');
   const r = restoreBackup(file, bk, target);
   assert.ok(r.preserved && fs.existsSync(r.preserved), 'banco anterior preservado');

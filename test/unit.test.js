@@ -2,8 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { parseKeyring, envelopeEncrypt, envelopeDecrypt, rewrapDek, sealWithKeyring, openWithKeyring } from '../src/crypto.js';
-import { passwordProblems, hashPassword, verifyPassword, needsRehash, checkTotp, totpNow, newTotpSecret, audit, verifyAudit, hashRecoveryCode } from '../src/security.js';
+import { passwordProblems, hashPassword, verifyPassword, needsRehash, checkTotp, totpNow, newTotpSecret, audit, verifyAudit, hashRecoveryCode, createAnchor } from '../src/security.js';
 import { detectMime, sanitizeName } from '../src/routes/files.js';
 import { openDb, migrateUp } from '../src/db.js';
 import { loadConfig } from '../src/config.js';
@@ -50,6 +53,15 @@ test('keyring e config recusam chaves fracas, curinga de CORS e segredos ausente
   assert.throws(() => loadConfig(testEnv({ CORS_ORIGINS: '*' })));
   assert.throws(() => loadConfig(testEnv({ NODE_ENV: 'production', CORS_ORIGINS: 'http://inseguro.example' })));
   assert.throws(() => loadConfig({ COFRE_KEYS: `k1:${key()}` }), /AUDIT_HMAC_KEY/);
+  assert.throws(() => loadConfig(testEnv({ TRUST_PROXY: 'true' })), /TRUST_PROXY/);
+  assert.throws(() => loadConfig(testEnv({ TRUST_PROXY: '2' })), /TRUST_PROXY/);
+  assert.deepEqual(loadConfig(testEnv({ TRUST_PROXY: '127.0.0.1, 10.0.0.0/8' })).trustProxy, ['127.0.0.1', '10.0.0.0/8']);
+  assert.throws(() => loadConfig(testEnv({ METRICS_TOKEN: 'a' })), /METRICS_TOKEN/);
+  assert.throws(() => loadConfig(testEnv({ PORT: '80abc' })), /PORT/);
+  assert.throws(() => loadConfig(testEnv({ LOCKOUT_THRESHOLD: '0' })), /LOCKOUT_THRESHOLD/);
+  const k = key();
+  assert.throws(() => parseKeyring(`k1:${k},k1:${key()}`), /duplicado/);
+  assert.throws(() => loadConfig(testEnv({ COFRE_KEYS: `k1:${k}`, AUDIT_HMAC_KEY: k })), /igual/);
 });
 
 test('política de senha (NIST 800-63B)', () => {
@@ -94,9 +106,17 @@ test('códigos de recuperação: normalização de formato', () => {
 });
 
 test('detecção de tipo por conteúdo (não pela extensão)', () => {
-  assert.equal(detectMime(Buffer.from('%PDF-1.7\n...')), 'application/pdf');
-  assert.equal(detectMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])), 'image/png');
-  assert.equal(detectMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
+  const IEND = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+  assert.equal(detectMime(Buffer.from('%PDF-1.7\n...\n%%EOF\n')), 'application/pdf');
+  assert.equal(detectMime(Buffer.from('%PDF-1.7\n<html><script>alert(1)</script>')), null, 'PDF sem %%EOF');
+  assert.equal(detectMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...IEND])), 'image/png');
+  assert.equal(detectMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])), null, 'PNG sem IEND');
+  assert.equal(detectMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9])), 'image/jpeg');
+  assert.equal(detectMime(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('MZ\x90\x00 executável')])), null, 'JPEG falso');
+  assert.equal(detectMime(Buffer.from('x'.repeat(5000) + '<img src=x onerror=alert(1)>')), null, 'marcação depois de 4 KiB');
+  assert.equal(detectMime(Buffer.from('<!DOCTYPE html><p>oi')), null);
+  assert.equal(detectMime(Buffer.from('+ADw-script+AD4-alert(1)')), null, 'UTF-7');
+  assert.equal(detectMime(Buffer.from('se a<b e c>d então ok')), 'text/plain', 'texto comum com < continua aceito');
   assert.equal(detectMime(Buffer.from('texto simples çã')), 'text/plain');
   assert.equal(detectMime(Buffer.from('<html><script>alert(1)</script>')), null);
   assert.equal(detectMime(Buffer.from('<svg onload=alert(1)>')), null);
@@ -126,4 +146,22 @@ test('auditoria: cadeia HMAC válida, trigger impede UPDATE/DELETE, adulteraçã
   db.exec("UPDATE audit_log SET actor_id = 'atacante' WHERE seq = 3");
   assert.deepEqual(verifyAudit(db, k), { ok: false, brokenAt: 3, checked: 2 });
   assert.equal(verifyAudit(db, crypto.randomBytes(32)).ok, false, 'chave errada não valida');
+});
+
+test('auditoria: remoção das ÚLTIMAS linhas é detectada pela âncora externa', () => {
+  const db = openDb(':memory:'); migrateUp(db);
+  const k = crypto.randomBytes(32); const anchor = createAnchor(null);
+  for (let i = 0; i < 5; i++) audit(db, k, { action: 'x', outcome: 'ok' }, anchor);
+  assert.equal(verifyAudit(db, k, anchor).ok, true);
+  db.exec('DROP TRIGGER audit_no_delete');
+  db.exec('DELETE FROM audit_log WHERE seq >= 4');
+  assert.equal(verifyAudit(db, k).ok, true, 'sem âncora a remoção do fim passaria (motivo da âncora)');
+  const r = verifyAudit(db, k, anchor);
+  assert.equal(r.ok, false); assert.equal(r.reason, 'truncated_or_rolled_back');
+});
+
+test('âncora em arquivo sobrevive a reinício do processo', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'anc-')), 'a.json');
+  createAnchor(file).set(7, 'abc');
+  assert.deepEqual(createAnchor(file).get(), { seq: 7, hash: 'abc' });
 });

@@ -4,7 +4,13 @@ import rateLimit from '@fastify/rate-limit';
 import cors from '@fastify/cors';
 import { randomUUID } from 'node:crypto';
 import { sha256 } from './crypto.js';
-import { audit } from './security.js';
+import { audit, createAnchor } from './security.js';
+
+export function purgeStale(db, config, now = Date.now()) {
+  const s = db.prepare('DELETE FROM sessions WHERE revoked = 1 OR expires_at <= ? OR last_seen + ? <= ?').run(now, config.session.idleMs, now).changes;
+  const f = db.prepare('DELETE FROM login_failures WHERE locked_until <= ? AND updated_at <= ?').run(now, now - config.lockout.durationMs).changes;
+  return { sessions: s, loginFailures: f };
+}
 import authRoutes from './routes/auth.js';
 import fileRoutes from './routes/files.js';
 import adminRoutes from './routes/admin.js';
@@ -34,7 +40,25 @@ export async function buildApp({ config, db, logger = true, https = null }) {
 
   app.decorate('db', db);
   app.decorate('config', config);
-  app.decorate('audit', (req, evt) => audit(db, config.auditKey, { ip: req.ip, requestId: req.id, ...evt }));
+  const anchor = createAnchor(config.auditAnchorFile);
+  app.decorate('auditAnchor', anchor);
+  app.decorate('audit', (req, evt) => audit(db, config.auditKey, {
+    ip: req.ip, requestId: req.id, ...evt,
+    target: evt.target == null ? null : String(evt.target).slice(0, 256), // evita linhas gigantes no log append-only
+  }, anchor));
+
+  // Época de sessão: incrementá-la invalida, no mesmo instante, toda sessão do usuário (exceto `keepSessionId`).
+  app.decorate('bumpSessionEpoch', (userId, keepSessionId = null) => {
+    const { session_epoch: epoch } = db.prepare('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ? RETURNING session_epoch').get(userId);
+    db.prepare('UPDATE sessions SET revoked = 1 WHERE user_id = ? AND id IS NOT ?').run(userId, keepSessionId);
+    if (keepSessionId) db.prepare('UPDATE sessions SET epoch = ? WHERE id = ?').run(epoch, keepSessionId);
+  });
+
+  // Limpeza periódica: sessões expiradas/revogadas e contadores de falha antigos.
+  const purge = () => purgeStale(db, config);
+  purge();
+  const timer = setInterval(purge, 3_600_000).unref();
+  app.addHook('onClose', async () => clearInterval(timer));
 
   // ---------- métricas simples (formato Prometheus) ----------
   const metrics = { requests: new Map(), latencyBuckets: [0.01, 0.05, 0.1, 0.5, 1, 5], latency: new Array(7).fill(0), latencySum: 0, latencyCount: 0 };
@@ -95,9 +119,10 @@ export async function buildApp({ config, db, logger = true, https = null }) {
     const m = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(h);
     if (!m) throw new HttpError(401, 'unauthenticated', 'Não autenticado');
     const now = Date.now();
-    const s = db.prepare(`SELECT s.*, u.email, u.role, u.status, u.mfa_enabled FROM sessions s
+    const s = db.prepare(`SELECT s.*, u.email, u.role, u.status, u.mfa_enabled, u.session_epoch FROM sessions s
                           JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(sha256(m[1]));
-    if (!s || s.revoked || s.expires_at <= now || s.last_seen + config.session.idleMs <= now || s.status !== 'active') {
+    if (!s || s.revoked || s.epoch !== s.session_epoch || s.expires_at <= now
+        || s.last_seen + config.session.idleMs <= now || s.status !== 'active') {
       throw new HttpError(401, 'unauthenticated', 'Não autenticado');
     }
     if (now - s.last_seen > 60_000) db.prepare('UPDATE sessions SET last_seen = ? WHERE id = ?').run(now, s.id);

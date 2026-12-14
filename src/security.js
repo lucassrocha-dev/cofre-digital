@@ -2,6 +2,8 @@
 import { hash, verify } from '@node-rs/argon2';
 import * as OTPAuth from 'otpauth';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { hmac, sha256 } from './crypto.js';
 
 // ---------- Senhas ----------
@@ -57,7 +59,8 @@ function totpFor(secretB32, label = 'usuario') {
   });
 }
 export const totpUri = (secretB32, email) => totpFor(secretB32, email).toString();
-export const totpNow = (secretB32, timestamp = Date.now()) => totpFor(secretB32).generate({ timestamp });
+export const currentTotpStep = (now = Date.now()) => Math.floor(now / 1000 / PERIOD);
+export const totpNow =(secretB32, timestamp = Date.now()) => totpFor(secretB32).generate({ timestamp });
 
 /**
  * Valida o código e devolve o "passo" de tempo usado, ou null.
@@ -87,7 +90,28 @@ export const hashRecoveryCode = (c) => sha256(c.toUpperCase().replace(/[^A-Z0-9]
 const FIELDS = ['ts', 'actor_id', 'action', 'target', 'outcome', 'ip', 'request_id', 'details'];
 const canonical = (r) => JSON.stringify(FIELDS.map((f) => r[f] ?? null));
 
-export function audit(db, key, evt) {
+/**
+ * Âncora externa: último {seq, hash} guardado FORA do banco. Sem ela, apagar as últimas linhas
+ * da cadeia passaria despercebido. Em produção, aponte AUDIT_ANCHOR_FILE para outro volume
+ * (idealmente só-anexar ou replicado). Sem arquivo (testes), a âncora vive em memória.
+ */
+export function createAnchor(file) {
+  let mem = null;
+  if (file && fs.existsSync(file)) mem = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return {
+    get: () => mem,
+    set(seq, hash) {
+      mem = { seq, hash };
+      if (file) {
+        fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+        fs.writeFileSync(`${file}.tmp`, JSON.stringify(mem));
+        fs.renameSync(`${file}.tmp`, file);
+      }
+    },
+  };
+}
+
+export function audit(db, key, evt, anchor) {
   const last = db.prepare('SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1').get();
   const prev = last?.hash ?? 'GENESIS';
   const row = {
@@ -96,19 +120,29 @@ export function audit(db, key, evt) {
     details: evt.details ? JSON.stringify(evt.details) : null,
   };
   const h = hmac(key, `${prev}|${canonical(row)}`);
-  db.prepare(`INSERT INTO audit_log (ts, actor_id, action, target, outcome, ip, request_id, details, prev_hash, hash)
+  const { lastInsertRowid } = db.prepare(`INSERT INTO audit_log (ts, actor_id, action, target, outcome, ip, request_id, details, prev_hash, hash)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(row.ts, row.actor_id, row.action, row.target, row.outcome, row.ip, row.request_id, row.details, prev, h);
+  anchor?.set(Number(lastInsertRowid), h);
 }
 
-/** Recalcula toda a cadeia. Qualquer linha alterada, removida ou inserida fora de ordem quebra a verificação. */
-export function verifyAudit(db, key) {
-  let prev = 'GENESIS'; let count = 0;
+/**
+ * Recalcula toda a cadeia. Linha alterada, removida no meio ou reordenada quebra o HMAC;
+ * remoção das ÚLTIMAS linhas é detectada comparando com a âncora externa.
+ */
+export function verifyAudit(db, key, anchor) {
+  let prev = 'GENESIS'; let count = 0; let lastSeq = 0;
+  const bySeq = new Map();
+  const a = anchor?.get();
   for (const r of db.prepare('SELECT * FROM audit_log ORDER BY seq').iterate()) {
     if (r.prev_hash !== prev || hmac(key, `${prev}|${canonical(r)}`) !== r.hash) {
       return { ok: false, brokenAt: r.seq, checked: count };
     }
-    prev = r.hash; count++;
+    if (a && r.seq === a.seq) bySeq.set(r.seq, r.hash);
+    prev = r.hash; count++; lastSeq = r.seq;
+  }
+  if (a && (lastSeq < a.seq || bySeq.get(a.seq) !== a.hash)) {
+    return { ok: false, reason: 'truncated_or_rolled_back', expectedSeq: a.seq, lastSeq, checked: count };
   }
   return { ok: true, checked: count };
 }

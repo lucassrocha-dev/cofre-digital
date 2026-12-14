@@ -82,12 +82,12 @@ test('métodos não previstos → 404 (sem TRACE/PUT)', async () => {
 });
 
 test('health, readiness e métricas protegidas por token', async () => {
-  const { app } = await makeApp({ env: { METRICS_TOKEN: 'token-de-teste-metricas' } });
+  const { app } = await makeApp({ env: { METRICS_TOKEN: 'token-de-teste-metricas-0123456789' } });
   assert.deepEqual((await app.inject({ url: '/healthz' })).json(), { status: 'ok' });
   assert.deepEqual((await app.inject({ url: '/readyz' })).json(), { status: 'ready' });
   assert.equal((await app.inject({ url: '/metrics' })).statusCode, 404);
   assert.equal((await app.inject({ url: '/metrics', headers: { authorization: 'Bearer errado' } })).statusCode, 404);
-  const m = await app.inject({ url: '/metrics', headers: { authorization: 'Bearer token-de-teste-metricas' } });
+  const m = await app.inject({ url: '/metrics', headers: { authorization: 'Bearer token-de-teste-metricas-0123456789' } });
   assert.equal(m.statusCode, 200);
   assert.match(m.body, /http_requests_total\{method="GET",route="\/healthz",status="200"\} 1/);
   assert.match(m.body, /auth_login_failures_5m \d+/);

@@ -17,7 +17,8 @@
     "gen-key": "node scripts/gen-key.mjs",
     "promote-admin": "node scripts/promote-admin.mjs",
     "audit:deps": "npm audit --omit=dev",
-    "sbom": "npm sbom --sbom-format cyclonedx --omit=dev"
+    "sbom": "npm sbom --sbom-format cyclonedx --omit=dev",
+    "purge": "node scripts/purge.mjs"
   },
   "dependencies": {
     "@fastify/cors": "11.4.3",
