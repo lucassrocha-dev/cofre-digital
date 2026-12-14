@@ -5,3 +5,5 @@ backups/
 *.key
 *.pem
 coverage/
+*.env
+!.env.example
