@@ -2,7 +2,7 @@
   "name": "cofre-digital",
   "version": "0.1.0",
   "private": true,
-  "description": "Cofre digital de documentos com criptografia em repouso, MFA e compartilhamento controlado",
+  "description": "Cofre pessoal de documentos com criptografia em repouso (AES-256-GCM), MFA (TOTP), auditoria à prova de adulteração, API REST e interface web",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -18,7 +18,8 @@
     "promote-admin": "node scripts/promote-admin.mjs",
     "audit:deps": "npm audit --omit=dev",
     "sbom": "npm sbom --sbom-format cyclonedx --omit=dev",
-    "purge": "node scripts/purge.mjs"
+    "purge": "node scripts/purge.mjs",
+    "smoke": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@fastify/cors": "11.4.3",
@@ -26,5 +27,18 @@
     "@node-rs/argon2": "2.2.2",
     "fastify": "5.12.9",
     "otpauth": "9.6.0"
-  }
+  },
+  "license": "MIT",
+  "keywords": [
+    "security",
+    "encryption",
+    "aes-gcm",
+    "argon2",
+    "totp",
+    "mfa",
+    "fastify",
+    "sqlite",
+    "nodejs",
+    "owasp"
+  ]
 }
