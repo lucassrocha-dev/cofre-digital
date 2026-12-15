@@ -1,5 +1,9 @@
 # Cofre Digital
 
+[![CI](https://github.com/lucassrocha-dev/cofre-digital/actions/workflows/ci.yml/badge.svg)](https://github.com/lucassrocha-dev/cofre-digital/actions/workflows/ci.yml)
+![Node](https://img.shields.io/badge/node-%E2%89%A524-5a7a71)
+![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-6f8fa8)
+
 Cofre pessoal de documentos com **criptografia em repouso**, **login com segundo fator (TOTP)**,
 compartilhamento só-leitura e **trilha de auditoria à prova de adulteração**, com API REST e interface web.
 É um projeto de estudo de segurança aplicada: cada controle tem um teste que tenta quebrá-lo.
@@ -37,7 +41,7 @@ compartilhamento só-leitura e **trilha de auditoria à prova de adulteração**
 Requisitos: Node.js 24 ou mais novo.
 
 ```powershell
-git clone https://github.com/<seu-usuario>/cofre-digital.git
+git clone https://github.com/lucassrocha-dev/cofre-digital.git
 cd cofre-digital
 npm ci
 npm test

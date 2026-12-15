@@ -14,7 +14,7 @@ que cada parte funciona. Leva uns 10 minutos.
 ## 1. Baixar e instalar
 
 ```powershell
-git clone https://github.com/<seu-usuario>/cofre-digital.git
+git clone https://github.com/lucassrocha-dev/cofre-digital.git
 cd cofre-digital
 npm ci
 ```

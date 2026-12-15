@@ -40,5 +40,14 @@
     "sqlite",
     "nodejs",
     "owasp"
-  ]
+  ],
+  "author": "Lucas Rocha (https://github.com/lucassrocha-dev)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucassrocha-dev/cofre-digital.git"
+  },
+  "homepage": "https://github.com/lucassrocha-dev/cofre-digital#readme",
+  "bugs": {
+    "url": "https://github.com/lucassrocha-dev/cofre-digital/issues"
+  }
 }
